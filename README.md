@@ -7,7 +7,7 @@ A collection of custom mods for Windows, built using [Windhawk](https://windhawk
 - **[Floating To-Do](./floating-to-do.wh.cpp)** – An animated floating desktop to-do list for managing tasks, deadlines, reminders, and file links.
 
   **Preview**
-  <p align="center">
+  <p align="left">
     <img src="Screenshots/Floating_ToDo_Pill_Compact.png" width="220" alt="Compact view" />
     <img src="Screenshots/Floating_ToDo_Pill_Expanded.png" width="220" alt="Expanded view" />
     <img src="Screenshots/Floating_ToDo_TaskEdit.png" width="220" alt="Task editor" />
