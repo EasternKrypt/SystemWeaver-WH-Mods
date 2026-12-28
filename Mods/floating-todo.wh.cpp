@@ -2,7 +2,7 @@
 // @id              floating-todo
 // @name            Floating To-Do
 // @description     Animated always-on-top to-do island with deadlines, descriptions and file links.
-// @version         0.11.2
+// @version         0.12.1
 // @author          wenricx
 // @include         windhawk.exe
 // @compilerOptions -ladvapi32 -lcomctl32 -ldwmapi -lgdi32 -lgdiplus -lole32 -lshell32 -luuid -lwinmm
@@ -16,8 +16,8 @@
 A floating pill that shows your progress and opens into a card list.
 
 - Hover and/or click the pill to open it (see settings).
-- Type in the bottom field and press **Enter** to add a task. The **...**
-  button (or Shift+Enter) opens the full editor.
+- Type in the **Add a task** card and press **Enter** or **+** to add a task.
+  **+** on an empty card (or Shift+Enter) opens the full editor.
 - Click the circle to complete a task. Click a card to show its description,
   deadline and linked files.
 - In a description, type `[]`, `-` or `1.` and a space for a checklist, bullets
@@ -30,7 +30,8 @@ A floating pill that shows your progress and opens into a card list.
 - Set a reminder with the editor's **Reminder** button: at the deadline or at a
   custom time. The pill shows it (even if hidden) with an optional chime;
   click the pill to open the task, or **Snooze** to be reminded again.
-- Right-click for: clear completed, reset position, hide.
+- Right-click for: new task, clear completed, reset position, hide, open
+  Windhawk.
 - Hide or show with the shortcut in settings (default Ctrl+Alt+T).
 
 Data is stored in `%LOCALAPPDATA%\FloatingTodo\tasks.bin`, with the
@@ -152,7 +153,7 @@ struct Task {
     bool expanded = false, removing = false;
 };
 
-enum class Hit { None, Header, Card, Check, Link, Edit, Delete, Input, Add, More, Snooze, Sub };
+enum class Hit { None, Header, Card, Check, Link, Edit, Delete, Input, Add, Snooze, Sub };
 struct HitBox {
     RectF rect;
     Hit kind;
@@ -176,6 +177,7 @@ struct Settings {
 std::vector<Task> g_tasks;
 std::vector<HitBox> g_hits;
 std::wstring g_dir, g_input, g_toast, g_toastDetail;
+bool g_typing;  // the add-task card has been clicked into
 enum class Note { Error, Saved, Discarded };  // how the message on the pill looks
 Note g_toastKind;
 ULONGLONG g_toastStart;
@@ -780,7 +782,7 @@ RectF Measure(Graphics& g, const std::wstring& s, float size, float width, bool 
 
 float PillH() { return g_cfg.font * 2 + 24; }
 float RowH() { return g_cfg.font + 14; }  // link and button rows
-float InputH() { return g_cfg.font + 22; }
+float InputH() { return g_cfg.font + 34; }  // the add-task card
 
 // [list-begin]
 // Lists are ordinary text in the description: a line starting with a marker and
@@ -1011,8 +1013,18 @@ bool Update(Graphics& g, float dt) {
     const bool wantOpen = g_pinned || g_hoverOpen;
     const bool dragging = g_downKind == Hit::Card && g_moved;
 
+    // Collapsing the island also drops whatever was left in the add-task card.
+    if (!wantOpen && !(g_alertRevealed && g_pinnedBefore)) {
+        g_input.clear();
+        g_caret = 0;
+        g_typing = false;
+    }
+
     float y = 0;
     for (auto& t : g_tasks) {
+        // Closing the island closes its tasks. Hiding a pinned one keeps them, also
+        // while a reminder briefly brings it back as a closed pill.
+        if (!wantOpen && !(g_alertRevealed && g_pinnedBefore)) t.expanded = false;
         t.descH = t.desc.empty() ? 0 : std::ceil(WalkDesc(g, t, cardW - 56, [](size_t, const ListLine&,
                                                   const std::wstring&, const RectF&) {})) + 8;
         float target = BaseCardH(t);
@@ -1454,7 +1466,7 @@ void Render() {
                 DrawCard(g, *dragged, RectF(left, top + dragged->y - g_scroll, cardW, dragged->h),
                          true, list);
             if (g_tasks.empty())
-                Text(g, L"Nothing to do. Add a task below.", list, Rgb(135, 143, 166), g_cfg.font, false, true);
+                Text(g, L"Nothing to do.", list, Rgb(135, 143, 166), g_cfg.font, false, true);
             g.Restore(state);
             if (g_contentH > g_listH + 1) {
                 const float thumb = std::max(24.0f, g_listH * g_listH / g_contentH);
@@ -1463,32 +1475,35 @@ void Render() {
             }
 
             const float iy = top + g_listH + 8, ih = InputH();
-            const RectF box(left, iy, cardW - ih * 2 - 12, ih);
-            const RectF add(box.X + box.Width + 6, iy, ih, ih);
-            const RectF more(add.X + ih + 6, iy, ih, ih);
-            const bool focused = GetFocus() == g_hwnd;
-            Fill(g, box, 12, Rgb(255, 255, 255, 0.06f));
-            Outline(g, box, 12, focused ? Accent(0.8f) : Rgb(255, 255, 255, 0.10f));
+            // A greyed-out card that wakes up once it is being typed into. Only the
+            // "+", where a task has its circle, is always in full colour.
+            const RectF box(left, iy, cardW, ih);
+            const float side = g_cfg.font + 22;
+            const RectF add(box.X + 6, iy + (ih - side) / 2, side, side);
+            const float tx = add.X + side + 12, tw = box.X + box.Width - tx - 12;
+            const bool focused = g_typing && GetFocus() == g_hwnd;
+            Fill(g, box, 14, Rgb(255, 255, 255, focused ? 0.07f : 0.025f));
+            if (focused) Outline(g, box, 14, Accent(0.8f));
             const Gdiplus::GraphicsState inputState = g.Save();
-            g.SetClip(RectF(box.X + 8, box.Y, box.Width - 16, box.Height), Gdiplus::CombineModeIntersect);
+            g.SetClip(RectF(tx - 2, iy, tw + 4, ih), Gdiplus::CombineModeIntersect);
             const float before = g_input.empty() ? 0
                 : Measure(g, g_input.substr(0, g_caret), g_cfg.font, 20000).Width - g_cfg.font / 3;
-            const float shift = std::max(0.0f, before - (box.Width - 28));
+            const float shift = std::max(0.0f, before - (tw - 8));
             if (g_input.empty())
-                Text(g, L"Add a task...", RectF(box.X + 10, iy, box.Width - 16, ih), Rgb(128, 136, 160), g_cfg.font);
+                Text(g, L"Add a task", RectF(tx, iy, tw, ih),
+                     focused ? Rgb(128, 136, 160) : Rgb(92, 99, 122), g_cfg.font);
             else
-                Text(g, g_input, RectF(box.X + 10 - shift, iy, 20000, ih), Rgb(238, 240, 248), g_cfg.font);
+                Text(g, g_input, RectF(tx - shift, iy, 20000, ih),
+                     focused ? Rgb(238, 240, 248) : Rgb(110, 117, 142), g_cfg.font);
             if (focused && g_caretOn)
-                Fill(g, RectF(box.X + 11 + std::max(0.0f, before) - shift, iy + 8, 1.5f, ih - 16), 0.5f, Accent());
+                Fill(g, RectF(tx + 1 + std::max(0.0f, before) - shift, iy + 12, 1.5f, ih - 24), 0.5f,
+                     Accent());
             g.Restore(inputState);
             Fill(g, add, 12, Accent());
             Text(g, L"+", add, Rgb(255, 255, 255), g_cfg.font * 1.4f, false, true);
-            Fill(g, more, 12, Rgb(255, 255, 255, 0.09f));
-            Text(g, L"...", more, Rgb(230, 233, 245), g_cfg.font, true, true);
             if (ready) {
                 g_hits.push_back({box, Hit::Input, 0, -1});
                 g_hits.push_back({add, Hit::Add, 0, -1});
-                g_hits.push_back({more, Hit::More, 0, -1});
             }
         }
         if (g_toastUntil > GetTickCount64()) {
@@ -1532,7 +1547,7 @@ void ReleaseGdiplus() {
     g_gdiplus = 0;
 }
 
-bool CaretActive() { return !g_hidden && GetFocus() == g_hwnd && g_open > 0.9f; }
+bool CaretActive() { return !g_hidden && g_typing && GetFocus() == g_hwnd && g_open > 0.9f; }
 
 // Frees what can be rebuilt later and hands idle memory back to Windows.
 void Trim() {
@@ -2204,8 +2219,6 @@ void SaveEditor() {
     if (!t) {
         AddTask(title);
         t = &g_tasks.back();
-        g_input.clear();
-        g_caret = 0;
     }
     t->title = title;
     t->desc = desc;
@@ -3571,7 +3584,7 @@ bool MayHoverOpen() {
 }
 
 bool MayHoverClose() {
-    const bool typing = GetFocus() == g_hwnd && !g_input.empty();
+    const bool typing = g_typing && GetFocus() == g_hwnd && !g_input.empty();
     return g_hoverOpen && !typing && !g_editor && !g_inMenu && g_downKind == Hit::None;
 }
 
@@ -3811,16 +3824,8 @@ void ShowMenu() {
     AppendMenuW(menu, MF_STRING, 2, L"Clear completed");
     AppendMenuW(menu, MF_STRING, 3, L"Reset position");
     AppendMenuW(menu, MF_STRING, 4, ((g_hidden ? L"Show\t" : L"Hide\t") + g_cfg.hotkey).c_str());
-    long long next = 0;
-    for (const auto& t : g_tasks) {
-        const long long when = t.remindAt;
-        if (HasBell(t) && when > NowMinutes() && (!next || when < next)) next = when;
-    }
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING | MF_GRAYED, 0,
-                (next ? L"Next reminder: " + DueText(next) : std::wstring(L"No upcoming reminders")).c_str());
-    AppendMenuW(menu, MF_STRING, 5, L"Test reminder");
-    AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, L"Version 0.11.2");
+    AppendMenuW(menu, MF_STRING, 5, L"Open Windhawk");
     POINT p;
     GetCursorPos(&p);
     g_inMenu = true;
@@ -3839,9 +3844,19 @@ void ShowMenu() {
         SaveTasks();
     }
     if (command == 4) SetHidden(!g_hidden);
+    if (command == 5) {
+        // windhawk.exe brings up the Windhawk window. It sits next to this
+        // program, which from Windhawk 2.0 is a separate mod host, not itself.
+        wchar_t path[MAX_PATH];
+        const DWORD length = GetModuleFileNameW(nullptr, path, ARRAYSIZE(path));
+        if (length && length < ARRAYSIZE(path)) {
+            std::wstring app(path, length);
+            app.resize(app.find_last_of(L'\\') + 1);
+            app += L"windhawk.exe";
+            ShellExecuteW(nullptr, L"open", app.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        }
+    }
     g_inMenu = false;
-    if (command == 5)
-        ShowAlert({0}, L"Test reminder");
     UpdateHover();
     StartFrames();
 }
@@ -3906,11 +3921,9 @@ void Click(Hit kind, int id, int link) {
             g_confirmUntil = GetTickCount64() + 2500;
         }
         break;
-    case Hit::Add:
-        SubmitInput();
-        break;
-    case Hit::More:
-        OpenEditor(0, g_input);
+    case Hit::Add:  // with nothing typed, "+" opens the editor instead
+        if (g_input.find_first_not_of(L" \t") == std::wstring::npos) OpenEditor(0);
+        else SubmitInput();
         break;
     default:
         break;
@@ -3929,14 +3942,22 @@ void OnKey(WPARAM key) {
         }
         return pos;
     };
+    if (!g_typing && key != VK_ESCAPE) return;
     if (key == VK_LEFT) g_caret = step(g_caret, -1);
     else if (key == VK_RIGHT) g_caret = step(g_caret, 1);
     else if (key == VK_HOME) g_caret = 0;
     else if (key == VK_END) g_caret = g_input.size();
     else if (key == VK_DELETE) g_input.erase(g_caret, step(g_caret, 1) - g_caret);
     else if (key == VK_RETURN) {
-        if (GetKeyState(VK_SHIFT) < 0) OpenEditor(0, g_input);
-        else SubmitInput();
+        if (GetKeyState(VK_SHIFT) >= 0) {
+            SubmitInput();
+        } else if (!g_editor) {  // the text moves to the editor
+            OpenEditor(0, g_input);
+            if (g_editor) {
+                g_input.clear();
+                g_caret = 0;
+            }
+        }
     } else if (key == VK_ESCAPE) {
         g_pinned = g_hoverOpen = false;
         g_suppressHover = true;
@@ -3964,6 +3985,9 @@ LRESULT CALLBACK IslandProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     case WM_LBUTTONDOWN: {
         g_mouse = g_downPoint = LogicalPoint(lParam);
         const HitBox* hit = HitTest(g_mouse);
+        // A click anywhere but the add-task card puts it back to sleep.
+        g_typing = hit && (hit->kind == Hit::Input || (hit->kind == Hit::Add && g_typing));
+        StartFrames();
         if (!hit) return 0;
         g_downKind = hit->kind;
         g_downId = hit->taskId;
@@ -4028,9 +4052,12 @@ LRESULT CALLBACK IslandProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         g_downKind = Hit::None;
         StartFrames();
         return 0;
-    case WM_RBUTTONUP:
+    case WM_RBUTTONUP: {
+        const HitBox* hit = HitTest(LogicalPoint(lParam));
+        if (!hit || (hit->kind != Hit::Input && hit->kind != Hit::Add)) g_typing = false;
         ShowMenu();
         return 0;
+    }
     case WM_SETCURSOR: {
         const bool clickable = g_hoverKind != Hit::None && g_hoverKind != Hit::Header;
         SetCursor(LoadCursorW(nullptr, g_hoverKind == Hit::Input ? IDC_IBEAM
@@ -4043,7 +4070,7 @@ LRESULT CALLBACK IslandProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         return 0;
     case WM_CHAR:
         g_caretOn = true;
-        if (g_open > 0.9f && (g_input.size() < 240 || wParam == 8 || wParam == 0x7F)) {
+        if (g_typing && g_open > 0.9f && (g_input.size() < 240 || wParam == 8 || wParam == 0x7F)) {
             const wchar_t c = (wchar_t)wParam;
             if (c == 0x7F) {  // Ctrl+Backspace
                 const size_t from = WordStart(g_input, g_caret);
@@ -4068,8 +4095,10 @@ LRESULT CALLBACK IslandProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         if (g_open > 0.9f) OnKey(wParam);
         UpdateHover();
         return 0;
-    case WM_SETFOCUS:
     case WM_KILLFOCUS:
+        g_typing = false;
+        [[fallthrough]];
+    case WM_SETFOCUS:
         StartFrames();
         UpdateHover();
         return 0;

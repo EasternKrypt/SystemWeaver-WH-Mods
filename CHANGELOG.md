@@ -2,6 +2,19 @@
 
 All notable changes to Floating To-Do.
 
+## 0.12.1
+
+### Added
+- "Open Windhawk" in the right-click menu.
+
+## 0.12.0
+
+### Changed
+- The add-task box is now a greyed-out card with a "+" where the tick circle goes.
+- "+" on an empty card opens the task editor.
+- The "..." button is gone.
+- The card is greyed out unless you have clicked into it. Typed text is dropped when the island closes.
+
 ## 0.11.2
 
 ### Added
@@ -13,6 +26,8 @@ All notable changes to Floating To-Do.
 ### Changed
 - Renamed to Floating To-Do, with the new mod ID `floating-todo`. Tasks carry over; settings need to be set again.
 - The "Up" button in the file browser is now an arrow icon.
+- Closing the island also closes any opened task.
+- The right-click menu no longer shows the next reminder, "Test reminder" or the version number.
 
 ## 0.11.1
 
